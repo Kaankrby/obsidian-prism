@@ -3350,3 +3350,82 @@ test('checkStorageGuardAndNotify suppresses banner when 0 archivable subagents a
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('scheduleOfflineArchiveTask fails fast with WATCHER_REQUIRED_WIN32_SIDECAR when Windows sidecar has no active Watcher', async () => {
+  const { isWindowsHostSidecarJobObject, scheduleOfflineArchiveTask } = await import(
+    '../src/daemon/storage-guard-actions.mjs'
+  );
+  assert.equal(
+    isWindowsHostSidecarJobObject({
+      platform: 'win32',
+      execPath: 'C:\\Users\\test\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe',
+      execArgv: [],
+    }),
+    true
+  );
+  assert.equal(
+    isWindowsHostSidecarJobObject({
+      platform: 'win32',
+      execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      execArgv: ['--import=file:///C:/Users/test/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js'],
+    }),
+    true
+  );
+  assert.equal(
+    isWindowsHostSidecarJobObject({
+      platform: 'win32',
+      execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      execArgv: [],
+    }),
+    false
+  );
+  assert.equal(
+    isWindowsHostSidecarJobObject({
+      platform: 'darwin',
+      execPath: '/Applications/Antigravity.app/Contents/MacOS/Antigravity',
+      execArgv: ['--import=sidecar_sdk/register_loader.js'],
+    }),
+    false
+  );
+
+  const tmpRoot = mkTmp('prism-win32-watcher-required-');
+  const convDir = path.join(tmpRoot, 'conversations');
+  const archiveDir = path.join(tmpRoot, 'conversations_archive');
+  fs.mkdirSync(convDir, { recursive: true });
+  fs.mkdirSync(archiveDir, { recursive: true });
+
+  try {
+    let spawnCalled = 0;
+    const fakeArch = {
+      ...arch,
+      spawnDetachedArchiveTask: () => {
+        spawnCalled += 1;
+        return { spawned: true, method: 'detached-spawn' };
+      },
+    };
+    const res = scheduleOfflineArchiveTask(
+      { rootDir: ROOT },
+      fakeArch,
+      { action: 'archive-and-restart', convDir, archiveDir, gracefulQuit: true, relaunch: true },
+      { platform: 'win32', watcherAlive: false, inHostJobObject: true }
+    );
+    assert.equal(res.spawned, false);
+    assert.equal(res.code, 'WATCHER_REQUIRED_WIN32_SIDECAR');
+    assert.equal(res.method, 'watcher-required');
+    assert.equal(res.watcherRequired, true);
+    assert.equal(spawnCalled, 0, 'Must not spawn doomed worker inside non-breakaway Windows Job Object');
+
+    // When Watcher IS alive, handoff still succeeds normally
+    const resWatcher = scheduleOfflineArchiveTask(
+      { rootDir: ROOT },
+      fakeArch,
+      { action: 'archive-and-restart', convDir, archiveDir, gracefulQuit: true, relaunch: true },
+      { platform: 'win32', watcherAlive: true, inHostJobObject: true }
+    );
+    assert.equal(resWatcher.spawned, true);
+    assert.equal(resWatcher.method, 'watcher-handoff');
+    assert.equal(spawnCalled, 0);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

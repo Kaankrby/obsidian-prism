@@ -296,6 +296,14 @@ export function isLocalWatcherAlive(_testOverrides = null) {
   }
 }
 
+export function isWindowsHostSidecarJobObject(_testOverrides = null) {
+  if ((_testOverrides?.platform || process.platform) !== 'win32') return false;
+  if (typeof _testOverrides?.inHostJobObject === 'boolean') return _testOverrides.inHostJobObject;
+  const argv = Array.isArray(_testOverrides?.execArgv) ? _testOverrides.execArgv : process.execArgv || [];
+  if (argv.some((a) => /sidecar_sdk/i.test(String(a || '')))) return true;
+  return /^(?:antigravity|agy)\.exe$/i.test(path.basename(String(_testOverrides?.execPath || process.execPath || '')));
+}
+
 export function scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverrides = null) {
   const payload = {
     ...taskPayload,
@@ -327,6 +335,9 @@ export function scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverride
         method: 'watcher-handoff',
       };
     }
+  }
+  if (payload.gracefulQuit && typeof _testOverrides?.spawnHook !== 'function' && isWindowsHostSidecarJobObject(_testOverrides)) {
+    return { spawned: false, code: 'WATCHER_REQUIRED_WIN32_SIDECAR', method: 'watcher-required', watcherRequired: true, error: 'Windows sidecar runs inside Antigravity\'s non-breakaway Job Object; install Obsidian Prism Watcher or run the offline archive helper after quitting Antigravity.' };
   }
   const scriptPath = path.join(upd.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
   return arch.spawnDetachedArchiveTask(payload, {
